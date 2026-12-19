@@ -40,6 +40,25 @@ strict = true
 [tool.coverage.run]
 source = ["keylocker", "scripts"]
 
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+extend-exclude = ["dist", "build"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B905", "B023"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F841", "E741"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["keylocker", "scripts"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = true
+
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0", "poetry-dynamic-versioning>=1.0.0,<2.0.0"]
 build-backend = "poetry_dynamic_versioning.backend"

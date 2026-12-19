@@ -56,6 +56,14 @@ jobs:
     - name: Install dependencies using Pipenv
       run: pipenv sync --dev # Устанавливаем версии из Pipfile.lock без перегенерации
 
+    - name: Lint (ruff)
+      if: matrix.python-version == '3.10'
+      run: pipenv run ruff check .
+
+    - name: Type check (mypy)
+      if: matrix.python-version == '3.10'
+      run: pipenv run mypy
+
     - name: Run tests (pytest via Pipenv)
       run: >-
         pipenv run pytest --cov --cov-branch --cov-report=xml

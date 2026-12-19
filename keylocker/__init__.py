@@ -56,7 +56,7 @@ def _parse_keys(raw):
     Splits key material into individual keys. Keys are separated by newlines,
     commas or whitespace; lines starting with '#' are comments. The first key is primary.
     """
-    keys = []
+    keys: list[bytes] = []
     for line in raw.splitlines():
         line = line.strip()
         if line and not line.startswith('#'):
@@ -99,7 +99,7 @@ def _load_keys(key_file=None):
     except (InvalidToken, ValueError, TypeError):
         logger.error("Invalid key format in file '%s'.", key_file)
         return None
-    except IOError as e:
+    except OSError as e:
         logger.error("Could not read key file '%s': %s", key_file, e)
         return None
     except Exception as e:
@@ -132,6 +132,8 @@ class SecureString(str):
     A value written as !SEC by keylocker_dumper(). ``ciphertext`` holds the token it
     was loaded from, so re-dumping an unchanged value does not change the file.
     """
+    ciphertext: str | None
+
     def __new__(cls, value='', ciphertext=None):
         obj = super().__new__(cls, value)
         obj.ciphertext = ciphertext
@@ -253,7 +255,7 @@ def keylocker_dumper(key_file=None):
 def _load_yaml(file_path, key_file=None, strict_env=False):
     """Like load_yaml_secrets(strict=True), with !ENV strictness controlled separately."""
     try:
-        with open(file_path, 'r') as f:
+        with open(file_path) as f:
             return yaml.load(f, Loader=keylocker_loader(key_file, strict=strict_env))
     except KeylockerError:
         raise
@@ -315,7 +317,8 @@ def _read_text(file_path):
 
 def _scalar_paths(documents):
     """Maps the end index of every scalar value node to its path (document index, keys/indexes)."""
-    paths, seen = {}, set()
+    paths: dict[int, tuple] = {}
+    seen: set[int] = set()
 
     def walk(node, path):
         if isinstance(node, yaml.ScalarNode):
@@ -568,7 +571,7 @@ def _plaintext_tempfile(suffix):
 
 # --- CLI Manager ---
 
-class Manager(object):
+class Manager:
     def __init__(self, key_file=None):
         self.key_file = key_file
 
