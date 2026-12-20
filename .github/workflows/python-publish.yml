@@ -1,6 +1,6 @@
 # .github/workflows/python-publish.yml
 
-name: Build, Test, and Publish Python Package (Pipenv)
+name: Build, Test, and Publish Python Package
 
 permissions:
   contents: read
@@ -24,9 +24,6 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
-    env:
-      # Always create a fresh virtualenv; only dependency downloads are cached.
-      PIPENV_VENV_IN_PROJECT: "true"
 
     steps:
     - name: Checkout code
@@ -41,32 +38,28 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
 
-    - name: Install Pipenv
-      run: python -m pip install --upgrade pip pipenv
-
     # Cache downloads, not installed packages: stale venvs can hide broken locks.
     - name: Cache dependency downloads
       uses: actions/cache@v6
       with:
         path: ~/.cache/pip
-        key: ${{ runner.os }}-${{ runner.arch }}-pip-downloads-${{ steps.setup_python.outputs.python-version }}-${{ hashFiles('**/Pipfile.lock', 'pyproject.toml') }}
+        key: ${{ runner.os }}-${{ runner.arch }}-pip-downloads-${{ steps.setup_python.outputs.python-version }}-${{ hashFiles('pyproject.toml') }}
         restore-keys: |
           ${{ runner.os }}-${{ runner.arch }}-pip-downloads-${{ steps.setup_python.outputs.python-version }}-
 
-    - name: Install dependencies using Pipenv
-      run: pipenv sync --dev # Устанавливаем версии из Pipfile.lock без перегенерации
-
+    - name: Install dependencies
+      run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"n
     - name: Lint (ruff)
       if: matrix.python-version == '3.10'
-      run: pipenv run ruff check .
+      run: ruff check .
 
     - name: Type check (mypy)
       if: matrix.python-version == '3.10'
-      run: pipenv run mypy
+      run: mypy
 
-    - name: Run tests (pytest via Pipenv)
+    - name: Run tests (pytest)
       run: >-
-        pipenv run pytest --cov --cov-branch --cov-report=xml
+        pytest --cov --cov-branch --cov-report=xml
         --junitxml=junit.xml -o junit_family=legacy tests/
 
     - name: Upload test results to Codecov
@@ -91,17 +84,17 @@ jobs:
     # Сборка пакета (sdist и wheel) стандартным способом
     - name: Install build tools
       if: matrix.python-version == '3.10'
-      run: pipenv run python -m pip install build
+      run: python -m pip install build
 
     - name: Build package
       if: matrix.python-version == '3.10'
-      run: pipenv run python -m build # Стандартная команда сборки
+      run: python -m build # Стандартная команда сборки
 
     - name: Verify distribution versions
       if: matrix.python-version == '3.10'
       env:
         RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-      run: pipenv run python scripts/verify_distribution.py dist/
+      run: python scripts/verify_distribution.py dist/
 
     - name: Smoke-test installed wheel in a clean virtualenv
       if: matrix.python-version == '3.10'
