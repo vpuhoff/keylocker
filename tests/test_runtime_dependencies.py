@@ -8,10 +8,9 @@ try:
 except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib
 
+import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
-import pytest
-
 
 ROOT = Path(__file__).resolve().parents[1]
 

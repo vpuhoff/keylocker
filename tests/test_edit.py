@@ -11,14 +11,14 @@ from cryptography.fernet import Fernet, MultiFernet
 
 import keylocker
 from keylocker import (
+    DEFAULT_KEY_FILE,
+    ENV_VAR_NAME,
+    KEY_FILE_ENV_VAR,
     ConfigError,
     DecryptionError,
     Manager,
     load_yaml_secrets,
     main,
-    DEFAULT_KEY_FILE,
-    ENV_VAR_NAME,
-    KEY_FILE_ENV_VAR,
 )
 
 

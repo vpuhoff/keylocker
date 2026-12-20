@@ -3,7 +3,6 @@
 
 import logging
 import os
-import sys
 
 import pytest
 import yaml
@@ -11,6 +10,9 @@ from cryptography.fernet import Fernet
 
 import keylocker
 from keylocker import (
+    DEFAULT_KEY_FILE,
+    ENV_VAR_NAME,
+    KEY_FILE_ENV_VAR,
     ConfigError,
     DecryptionError,
     EncryptionError,
@@ -25,9 +27,6 @@ from keylocker import (
     load_yaml_secrets,
     main,
     rotate_yaml_file,
-    DEFAULT_KEY_FILE,
-    ENV_VAR_NAME,
-    KEY_FILE_ENV_VAR,
 )
 
 

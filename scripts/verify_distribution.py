@@ -1,11 +1,11 @@
 """Check built package metadata before artifacts reach the publishing job."""
 
 import argparse
-from email.parser import BytesParser
 import os
-from pathlib import Path, PurePosixPath
 import tarfile
 import zipfile
+from email.parser import BytesParser
+from pathlib import Path, PurePosixPath
 
 
 def verify_distributions(directory, release_tag=None):
@@ -24,15 +24,18 @@ def verify_distributions(directory, release_tag=None):
         wheel_headers = BytesParser().parsebytes(wheel.read(metadata[0]))
 
     with tarfile.open(sources[0], "r:gz") as source:
-        metadata = [
+        source_metadata = [
             member for member in source.getmembers()
             if member.isfile()
             and len(PurePosixPath(member.name).parts) == 2
             and PurePosixPath(member.name).name == "PKG-INFO"
         ]
-        if len(metadata) != 1:
+        if len(source_metadata) != 1:
             raise ValueError("Expected exactly one top-level sdist PKG-INFO")
-        with source.extractfile(metadata[0]) as stream:
+        stream = source.extractfile(source_metadata[0])
+        if stream is None:
+            raise ValueError("Could not read sdist PKG-INFO")
+        with stream:
             source_headers = BytesParser().parse(stream)
 
     version = wheel_headers.get("Version")

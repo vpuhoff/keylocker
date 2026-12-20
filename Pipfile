@@ -6,6 +6,9 @@ verify_ssl = true
 [dev-packages]
 pytest = "*"
 pytest-cov = "*"
+ruff = ">=0.15,<1"
+mypy = ">=1.18,<3"
+types-pyyaml = ">=6.0.12,<7"
 
 [packages]
 cryptography = ">=50.0.2,<51"
