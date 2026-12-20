@@ -9,15 +9,22 @@ import pytest
 from scripts.verify_distribution import verify_distributions
 
 
-def distributions(path, wheel_version="0.4.9", source_version="0.4.9", name="keylocker"):
+def distributions(
+    path, wheel_version="0.4.9", source_version="0.4.9", name="keylocker", typed=True
+):
     headers = f"Name: {name}\nVersion: {wheel_version}\n\n".encode()
     with zipfile.ZipFile(path / "package.whl", "w") as wheel:
         wheel.writestr("keylocker.dist-info/METADATA", headers)
+        if typed:
+            wheel.writestr("keylocker/py.typed", "")
     headers = f"Name: {name}\nVersion: {source_version}\n\n".encode()
     with tarfile.open(path / "package.tar.gz", "w:gz") as source:
         member = tarfile.TarInfo("keylocker/PKG-INFO")
         member.size = len(headers)
         source.addfile(member, io.BytesIO(headers))
+        if typed:
+            marker = tarfile.TarInfo("keylocker/keylocker/py.typed")
+            source.addfile(marker, io.BytesIO(b""))
 
 
 def test_release_versions_match_tag(tmp_path):
@@ -61,4 +68,10 @@ def test_reject_unreadable_sdist_metadata(tmp_path, monkeypatch):
     distributions(tmp_path)
     monkeypatch.setattr(tarfile.TarFile, "extractfile", lambda self, member: None)
     with pytest.raises(ValueError, match="Could not read sdist PKG-INFO"):
+        verify_distributions(tmp_path)
+
+
+def test_require_py_typed_marker(tmp_path):
+    distributions(tmp_path, typed=False)
+    with pytest.raises(ValueError, match="py.typed"):
         verify_distributions(tmp_path)

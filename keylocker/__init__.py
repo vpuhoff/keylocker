@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 import warnings
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any
 
 import yaml
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -24,6 +26,8 @@ KEY_FILE_MODE = 0o600
 KEY_DIR_MODE = 0o700
 ENV_DEFAULT_SEPARATOR = ':-' # !ENV NAME:-default
 _WINDOWS = os.name == 'nt'
+
+StrPath = str | os.PathLike[str]
 
 logger = logging.getLogger('keylocker')
 
@@ -46,12 +50,12 @@ class MissingEnvVarError(KeylockerError):
 
 # --- Key Loading ---
 
-def _resolve_key_file(key_file=None):
+def _resolve_key_file(key_file: StrPath | None = None) -> str:
     """Explicit argument, then $KEYLOCKER_KEY_FILE, then ./storage.key."""
     path = key_file or os.environ.get(KEY_FILE_ENV_VAR) or DEFAULT_KEY_FILE
     return os.path.expanduser(path)
 
-def _parse_keys(raw):
+def _parse_keys(raw: str) -> list[bytes]:
     """
     Splits key material into individual keys. Keys are separated by newlines,
     commas or whitespace; lines starting with '#' are comments. The first key is primary.
@@ -67,7 +71,7 @@ def _parse_keys(raw):
         Fernet(key)
     return keys
 
-def _load_keys(key_file=None):
+def _load_keys(key_file: StrPath | None = None) -> list[bytes] | None:
     """
     Loads all Fernet keys (primary first), prioritizing the environment variable.
     Returns a list of key bytes, or None if no valid key is available.
@@ -106,12 +110,12 @@ def _load_keys(key_file=None):
         logger.error("Unexpected error reading key file '%s': %s", key_file, e)
         return None
 
-def _load_fernet_key(key_file=None):
+def _load_fernet_key(key_file: StrPath | None = None) -> bytes | None:
     """Returns the primary key as bytes, or None if no valid key is available."""
     keys = _load_keys(key_file)
     return keys[0] if keys else None
 
-def _load_fernet(key_file=None):
+def _load_fernet(key_file: StrPath | None = None) -> MultiFernet | None:
     """
     Returns a MultiFernet that encrypts with the primary key and decrypts with
     any configured key, or None.
@@ -134,7 +138,7 @@ class SecureString(str):
     """
     ciphertext: str | None
 
-    def __new__(cls, value='', ciphertext=None):
+    def __new__(cls, value: str = '', ciphertext: str | None = None) -> 'SecureString':
         obj = super().__new__(cls, value)
         obj.ciphertext = ciphertext
         return obj
@@ -142,11 +146,11 @@ class SecureString(str):
 class EnvVariable(str):
     """A variable reference (NAME or NAME:-default) written as !ENV by keylocker_dumper()."""
 
-def _position(mark):
+def _position(mark: yaml.Mark) -> str:
     # str(mark) embeds a snippet of the source YAML, which may hold other secrets.
     return f"line {mark.line + 1}, column {mark.column + 1}"
 
-def _resolve_env(reference, position, strict):
+def _resolve_env(reference: str, position: str, strict: bool) -> str | None:
     name, separator, default = reference.partition(ENV_DEFAULT_SEPARATOR)
     name = name.strip()
     value = os.environ.get(name)
@@ -161,7 +165,8 @@ def _resolve_env(reference, position, strict):
         logger.warning("Environment variable '%s' (tagged !ENV) not found. Returning None.", name)
     return value
 
-def keylocker_loader(key_file=None, strict=False, round_trip=False):
+def keylocker_loader(key_file: StrPath | None = None, strict: bool = False,
+                     round_trip: bool = False) -> type[yaml.SafeLoader]:
     """
     Creates a YAML Loader that handles !SEC and !ENV tags.
     A !SEC value that cannot be decrypted raises DecryptionError.
@@ -177,7 +182,7 @@ def keylocker_loader(key_file=None, strict=False, round_trip=False):
     class KeylockerLoader(yaml.SafeLoader):
         pass
 
-    def sec_constructor(loader, node):
+    def sec_constructor(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> str:
         value = loader.construct_scalar(node)
         position = _position(node.start_mark)
         if fernet is None:
@@ -196,7 +201,7 @@ def keylocker_loader(key_file=None, strict=False, round_trip=False):
             ) from None
         return SecureString(plaintext, ciphertext=value) if round_trip else plaintext
 
-    def env_constructor(loader, node):
+    def env_constructor(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> str | None:
         reference = loader.construct_scalar(node)
         if round_trip:
             return EnvVariable(reference)
@@ -206,7 +211,7 @@ def keylocker_loader(key_file=None, strict=False, round_trip=False):
     KeylockerLoader.add_constructor('!ENV', env_constructor)
     return KeylockerLoader
 
-def keylocker_dumper(key_file=None):
+def keylocker_dumper(key_file: StrPath | None = None) -> type[yaml.SafeDumper]:
     """
     Creates a YAML Dumper that handles SecureString and EnvVariable.
     A SecureString that cannot be encrypted raises EncryptionError; it is
@@ -220,9 +225,9 @@ def keylocker_dumper(key_file=None):
     class KeylockerDumper(yaml.SafeDumper):
         pass
 
-    def reusable_token(data):
-        token = getattr(data, 'ciphertext', None)
-        if not token:
+    def reusable_token(data: str) -> str | None:
+        token: str | None = getattr(data, 'ciphertext', None)
+        if fernet is None or not token:
             return None
         try:
             if fernet.decrypt(token.encode()) == str(data).encode():
@@ -231,7 +236,7 @@ def keylocker_dumper(key_file=None):
             pass
         return None
 
-    def sec_representer(dumper, data):
+    def sec_representer(dumper: yaml.SafeDumper, data: str) -> yaml.Node:
         if fernet is None:
             raise EncryptionError("Cannot represent SecureString as !SEC: no valid key is loaded.")
         encrypted_value = reusable_token(data)
@@ -243,7 +248,7 @@ def keylocker_dumper(key_file=None):
         style = '|' if '\n' in encrypted_value else None
         return dumper.represent_scalar('!SEC', encrypted_value, style=style)
 
-    def env_representer(dumper, data):
+    def env_representer(dumper: yaml.SafeDumper, data: str) -> yaml.Node:
         return dumper.represent_scalar('!ENV', str(data))
 
     KeylockerDumper.add_representer(SecureString, sec_representer)
@@ -252,7 +257,8 @@ def keylocker_dumper(key_file=None):
 
 # --- Core Functions ---
 
-def _load_yaml(file_path, key_file=None, strict_env=False):
+def _load_yaml(file_path: StrPath, key_file: StrPath | None = None,
+               strict_env: bool = False) -> Any:
     """Like load_yaml_secrets(strict=True), with !ENV strictness controlled separately."""
     try:
         with open(file_path) as f:
@@ -268,7 +274,8 @@ def _load_yaml(file_path, key_file=None, strict_env=False):
             f"An unexpected error occurred during YAML load of '{file_path}': {e}"
         ) from None
 
-def load_yaml_secrets(file_path, key_file=None, strict=False):
+def load_yaml_secrets(file_path: StrPath, key_file: StrPath | None = None,
+                      strict: bool = False) -> Any:
     """
     Loads YAML, decrypting !SEC and resolving !ENV (NAME or NAME:-default).
     Raises DecryptionError if any !SEC value cannot be decrypted.
@@ -291,7 +298,7 @@ def load_yaml_secrets(file_path, key_file=None, strict=False):
         )
         return None
 
-def encrypt_string_value(value_to_encrypt, key_file=None):
+def encrypt_string_value(value_to_encrypt: object, key_file: StrPath | None = None) -> str | None:
     """Encrypts a string with the primary key and returns the !SEC tagged value, or None."""
     fernet = _load_fernet(key_file)
     if fernet is None:
@@ -304,7 +311,7 @@ def encrypt_string_value(value_to_encrypt, key_file=None):
         logger.error("An unexpected error occurred during encryption: %s", type(e).__name__)
         return None
 
-def _read_text(file_path):
+def _read_text(file_path: StrPath) -> str:
     try:
         with open(file_path, 'rb') as f:
             return f.read().decode('utf-8')
@@ -315,12 +322,12 @@ def _read_text(file_path):
     except OSError as e:
         raise ConfigError(f"Could not read YAML file '{file_path}': {e}") from None
 
-def _scalar_paths(documents):
+def _scalar_paths(documents: Iterable[yaml.Node]) -> dict[int, tuple[Any, ...]]:
     """Maps the end index of every scalar value node to its path (document index, keys/indexes)."""
-    paths: dict[int, tuple] = {}
+    paths: dict[int, tuple[Any, ...]] = {}
     seen: set[int] = set()
 
-    def walk(node, path):
+    def walk(node: yaml.Node, path: tuple[Any, ...]) -> None:
         if isinstance(node, yaml.ScalarNode):
             paths.setdefault(node.end_mark.index, path)
             return
@@ -338,7 +345,9 @@ def _scalar_paths(documents):
         walk(document, (index,))
     return paths
 
-def _sec_scalars(text, file_path):
+def _sec_scalars(
+    text: str, file_path: StrPath
+) -> list[tuple[int, int, str, yaml.Mark, tuple[Any, ...] | None]]:
     """
     Returns (start, end, value, mark, path) for every scalar tagged !SEC, where start:end is
     the scalar's span in text (quotes and block indicators included, tag and anchor excluded)
@@ -366,14 +375,14 @@ def _sec_scalars(text, file_path):
             tag = None
     return scalars
 
-def _replace_scalars(text, replacements):
+def _replace_scalars(text: str, replacements: Iterable[tuple[int, int, str]]) -> str:
     """Applies (start, end, new_scalar) replacements, keeping a block scalar's trailing breaks."""
     for start, end, scalar in sorted(replacements, reverse=True):
         source = text[start:end]
         text = text[:start] + scalar + source[len(source.rstrip()):] + text[end:]
     return text
 
-def _decrypt_token(fernet, token, mark):
+def _decrypt_token(fernet: MultiFernet, token: str, mark: yaml.Mark) -> str:
     try:
         return fernet.decrypt(token.strip().encode()).decode()
     except (InvalidToken, UnicodeDecodeError):
@@ -381,7 +390,7 @@ def _decrypt_token(fernet, token, mark):
             f"Failed to decrypt !SEC value at {_position(mark)}: invalid token or key mismatch."
         ) from None
 
-def rotate_yaml_file(file_path, key_file=None):
+def rotate_yaml_file(file_path: StrPath, key_file: StrPath | None = None) -> int:
     """
     Re-encrypts every !SEC value of a YAML file with the primary key, in place.
     Values already encrypted with the primary key, comments and formatting are left
@@ -417,12 +426,14 @@ def rotate_yaml_file(file_path, key_file=None):
     _atomic_replace(file_path, text.encode('utf-8'), mode=os.stat(file_path).st_mode & 0o7777)
     return len(replacements)
 
-def _quote_plaintext(value):
+def _quote_plaintext(value: str) -> str:
     """A double-quoted YAML scalar for value; JSON strings are valid YAML, minus raw C1 controls."""
     quoted = json.dumps(value, ensure_ascii=False)
     return re.sub(r'[\x7f-\x9f]', lambda m: f"\\u{ord(m.group()):04x}", quoted)
 
-def _decrypt_for_edit(text, fernet, file_path='<string>'):
+def _decrypt_for_edit(
+    text: str, fernet: MultiFernet, file_path: StrPath = '<string>'
+) -> tuple[str, list[tuple[tuple[Any, ...] | None, str, str]]]:
     """
     Replaces every !SEC token in YAML text with its plaintext as a double-quoted scalar.
     Returns the editable text and a list of (path, plaintext, token), one per secret,
@@ -436,7 +447,12 @@ def _decrypt_for_edit(text, fernet, file_path='<string>'):
         replacements.append((start, end, _quote_plaintext(plaintext)))
     return _replace_scalars(text, replacements), known
 
-def _encrypt_after_edit(text, fernet, known=(), file_path='<string>'):
+def _encrypt_after_edit(
+    text: str,
+    fernet: MultiFernet,
+    known: Iterable[tuple[tuple[Any, ...] | None, str, str]] = (),
+    file_path: StrPath = '<string>',
+) -> str:
     """
     Encrypts every !SEC plaintext in YAML text. An unchanged secret keeps its original token
     from known (from _decrypt_for_edit()), preferably the one at the same path, so it stays
@@ -445,9 +461,9 @@ def _encrypt_after_edit(text, fernet, known=(), file_path='<string>'):
     """
     scalars = _sec_scalars(text, file_path)
     unused = list(known)
-    tokens = [None] * len(scalars)
+    tokens: list[str | None] = [None] * len(scalars)
 
-    def claim(index, matches):
+    def claim(index: int, matches: Callable[[tuple[Any, str, str]], bool]) -> None:
         for position, entry in enumerate(unused):
             if matches(entry):
                 tokens[index] = unused.pop(position)[2]
@@ -473,12 +489,12 @@ def _encrypt_after_edit(text, fernet, known=(), file_path='<string>'):
 
 # --- File Writing ---
 
-def _write_all(fd, data):
+def _write_all(fd: int, data: bytes) -> None:
     while data:
         data = data[os.write(fd, data):]
     os.fsync(fd)
 
-def _atomic_replace(path, data, mode=None):
+def _atomic_replace(path: StrPath, data: bytes, mode: int | None = None) -> None:
     """
     Writes data to a private temp file next to path and atomically renames it over
     path, which replaces a symlink itself rather than writing through it.
@@ -499,7 +515,7 @@ def _atomic_replace(path, data, mode=None):
             os.unlink(tmp_path)
         raise
 
-def _write_key_file(key_path, key, overwrite=False):
+def _write_key_file(key_path: StrPath, key: bytes, overwrite: bool = False) -> None:
     """
     Writes the key readable by the owner only (0600 on POSIX), never following symlinks.
     Without overwrite, raises FileExistsError if anything (even a dangling symlink) is at key_path.
@@ -527,7 +543,7 @@ def _write_key_file(key_path, key, overwrite=False):
 
     _atomic_replace(key_path, key)
 
-def _read_secret_interactively():
+def _read_secret_interactively() -> str | None:
     """Reads a secret from piped stdin or from a hidden, confirmed prompt."""
     if not sys.stdin.isatty():
         value = sys.stdin.read()
@@ -543,11 +559,11 @@ def _read_secret_interactively():
         return None
     return value
 
-def _editor_command():
+def _editor_command() -> str:
     return (os.environ.get('VISUAL') or os.environ.get('EDITOR')
             or ('notepad' if _WINDOWS else 'vi'))
 
-def _run_editor(path):
+def _run_editor(path: str) -> int:
     """Opens path in $VISUAL / $EDITOR and returns the editor's exit code."""
     editor = _editor_command()
     if _WINDOWS:
@@ -555,7 +571,7 @@ def _run_editor(path):
         return subprocess.call(f'{editor} "{path}"', shell=True)
     return subprocess.call(shlex.split(editor) + [path])
 
-def _confirm(prompt, default=True):
+def _confirm(prompt: str, default: bool = True) -> bool:
     """Asks a yes/no question on the terminal; without a terminal the answer is always no."""
     if not sys.stdin.isatty():
         return False
@@ -564,7 +580,7 @@ def _confirm(prompt, default=True):
     answer = sys.stdin.readline().strip().lower()
     return default if answer == '' else answer in ('y', 'yes')
 
-def _plaintext_tempfile(suffix):
+def _plaintext_tempfile(suffix: str) -> tuple[int, str]:
     """A 0600 temp file for decrypted content, in RAM-backed /dev/shm when available."""
     directory = '/dev/shm' if os.path.isdir('/dev/shm') and os.access('/dev/shm', os.W_OK) else None
     return tempfile.mkstemp(prefix='keylocker-', suffix=suffix, dir=directory)
@@ -572,14 +588,14 @@ def _plaintext_tempfile(suffix):
 # --- CLI Manager ---
 
 class Manager:
-    def __init__(self, key_file=None):
+    def __init__(self, key_file: StrPath | None = None) -> None:
         self.key_file = key_file
 
     @property
-    def key_path(self):
+    def key_path(self) -> str:
         return _resolve_key_file(self.key_file)
 
-    def _check_key_available(self):
+    def _check_key_available(self) -> bool:
         """Checks if an encryption key is available via env var or file."""
         if not _load_fernet_key(self.key_file):
             logger.error("No valid encryption key found.")
@@ -588,12 +604,12 @@ class Manager:
             return False
         return True
 
-    def _note_env_precedence(self):
+    def _note_env_precedence(self) -> None:
         if os.environ.get(ENV_VAR_NAME):
             logger.info("Note: Environment variable %s is set and will take precedence "
                         "over this file for operations.", ENV_VAR_NAME)
 
-    def init(self, force=False, rotate=False):
+    def init(self, force: bool = False, rotate: bool = False) -> str:
         """
         Initializes storage by generating the master key file (mode 0600).
         With rotate=True a new primary key is prepended to an existing key file;
@@ -604,7 +620,7 @@ class Manager:
         if rotate:
             return self._add_primary_key(key_path)
 
-        def already_exists():
+        def already_exists() -> str:
             logger.info("Key file '%s' already exists.", key_path)
             self._note_env_precedence()
             logger.info("Use --force to overwrite the file, or --rotate to add a new primary key.")
@@ -628,7 +644,7 @@ class Manager:
         self._note_env_precedence()
         return f"Key file '{key_path}' created."
 
-    def _add_primary_key(self, key_path):
+    def _add_primary_key(self, key_path: str) -> str:
         try:
             with open(key_path, 'rb') as kf:
                 old_keys = _parse_keys(kf.read().decode('ascii'))
@@ -650,7 +666,7 @@ class Manager:
         self._note_env_precedence()
         return f"Key file '{key_path}' rotated."
 
-    def encrypt(self, value=None):
+    def encrypt(self, value: str | None = None) -> None:
         """
         Encrypts a secret and prints the !SEC tag to stdout.
         Without VALUE the secret is read from stdin or a hidden prompt;
@@ -674,7 +690,7 @@ class Manager:
         logger.info("Add the following line to your YAML file:")
         print(encrypted_tag)
 
-    def view(self, yaml_file, strict=False):
+    def view(self, yaml_file: StrPath, strict: bool = False) -> None:
         """
         Loads, decrypts (!SEC), resolves (!ENV) a YAML file and prints it to stdout.
         With strict=True an unset !ENV variable without a default is an error.
@@ -687,7 +703,7 @@ class Manager:
         print(yaml.dump(data, Dumper=yaml.SafeDumper, default_flow_style=False,
                         sort_keys=False, allow_unicode=True), end='')
 
-    def edit(self, yaml_file):
+    def edit(self, yaml_file: str) -> None:
         """
         Decrypts a YAML file into a temporary copy, opens $VISUAL / $EDITOR on it and
         encrypts the result back. Unchanged secrets keep their tokens; new `!SEC plaintext`
@@ -696,6 +712,7 @@ class Manager:
         if not self._check_key_available():
             sys.exit(1)
         fernet = _load_fernet(self.key_file)
+        assert fernet is not None  # guaranteed by _check_key_available()
         try:
             text = _read_text(yaml_file)
             plaintext, known = _decrypt_for_edit(text, fernet, yaml_file)
@@ -755,7 +772,7 @@ class Manager:
             sys.exit(1)
         logger.info("Saved '%s'.", yaml_file)
 
-    def rotate(self, *yaml_files):
+    def rotate(self, *yaml_files: StrPath) -> None:
         """Re-encrypts every !SEC value in the given YAML files with the primary key."""
         if not self._check_key_available():
             sys.exit(1)
@@ -774,11 +791,11 @@ class Manager:
 # --- Main execution ---
 
 class _CliFormatter(logging.Formatter):
-    def format(self, record):
+    def format(self, record: logging.LogRecord) -> str:
         message = record.getMessage()
         return message if record.levelno == logging.INFO else f"{record.levelname}: {message}"
 
-def _build_parser():
+def _build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument('--key-file', '--key_file', dest='key_file', default=argparse.SUPPRESS,
                         help=f"key file path (default: ${KEY_FILE_ENV_VAR} or ./{DEFAULT_KEY_FILE}); "
@@ -817,7 +834,7 @@ def _build_parser():
     rotate.add_argument('yaml_files', nargs='+', metavar='yaml_file')
     return parser
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     if not args.command:

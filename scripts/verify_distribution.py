@@ -8,7 +8,7 @@ from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
 
 
-def verify_distributions(directory, release_tag=None):
+def verify_distributions(directory: str | Path, release_tag: str | None = None) -> str:
     directory = Path(directory)
     wheels = list(directory.glob("*.whl"))
     sources = list(directory.glob("*.tar.gz"))
@@ -22,6 +22,8 @@ def verify_distributions(directory, release_tag=None):
         if len(metadata) != 1:
             raise ValueError("Expected exactly one wheel METADATA")
         wheel_headers = BytesParser().parsebytes(wheel.read(metadata[0]))
+        if "keylocker/py.typed" not in wheel.namelist():
+            raise ValueError("Wheel is missing keylocker/py.typed")
 
     with tarfile.open(sources[0], "r:gz") as source:
         source_metadata = [
@@ -32,6 +34,8 @@ def verify_distributions(directory, release_tag=None):
         ]
         if len(source_metadata) != 1:
             raise ValueError("Expected exactly one top-level sdist PKG-INFO")
+        if not any(name.endswith("/keylocker/py.typed") for name in source.getnames()):
+            raise ValueError("Source distribution is missing keylocker/py.typed")
         stream = source.extractfile(source_metadata[0])
         if stream is None:
             raise ValueError("Could not read sdist PKG-INFO")
