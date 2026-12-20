@@ -1,3 +1,0 @@
-# Keep runtime requirements aligned with [project.dependencies] in pyproject.toml.
-cryptography>=50.0.2,<51
-PyYAML>=6.0.3,<7

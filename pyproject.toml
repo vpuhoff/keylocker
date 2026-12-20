@@ -22,6 +22,17 @@ dependencies = [
     "PyYAML>=6.0.3,<7",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "packaging",
+    "ruff>=0.15,<1",
+    "mypy>=1.18,<3",
+    "tomli; python_version < '3.11'",
+    "types-pyyaml>=6.0.12,<7",
+]
+
 # Стандартная секция для определения скриптов/точек входа
 
 [project.scripts]
