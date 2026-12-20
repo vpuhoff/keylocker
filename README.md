@@ -8,6 +8,8 @@ A command-line interface (CLI) tool and Python library for managing secrets dire
 
 ![Alt](https://repobeats.axiom.co/api/embed/61e3a712de309936dc034c3851dc1a6144d3b4dd.svg "Repobeats analytics image")
 
+Security: see the [threat model and reporting policy](SECURITY.md).
+
 ## Encryption Key
 
 Keylocker uses a Fernet key for encryption and decryption. The key is obtained in the following order of priority:
