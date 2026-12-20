@@ -55,3 +55,10 @@ def test_reject_wrong_project(tmp_path):
     distributions(tmp_path, name="not-keylocker")
     with pytest.raises(ValueError, match="belong to keylocker"):
         verify_distributions(tmp_path)
+
+
+def test_reject_unreadable_sdist_metadata(tmp_path, monkeypatch):
+    distributions(tmp_path)
+    monkeypatch.setattr(tarfile.TarFile, "extractfile", lambda self, member: None)
+    with pytest.raises(ValueError, match="Could not read sdist PKG-INFO"):
+        verify_distributions(tmp_path)
